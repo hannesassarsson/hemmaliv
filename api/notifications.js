@@ -1,6 +1,7 @@
 import webpush from "web-push";
 
 import { adminClient } from "./_auth.js";
+import { importFromHomeAssistant } from "./_homeassistant.js";
 
 const json = (response, status, body) => response.status(status).json(body);
 
@@ -77,6 +78,81 @@ async function weeklyDigest(supabase, subscriptions, send) {
   return 1;
 }
 
+const OTHER = { Hannes: "Elvira", Elvira: "Hannes" };
+const VERBS = {
+  shopping_added: "lade till",
+  shopping_done: "handlade",
+  todo_added: "lade till uppgiften",
+  todo_done: "klarade",
+};
+
+/** Samlar den andras aktivitet till en notis per person. Väntar två minuter så att flera ändringar hamnar i samma notis. */
+async function activityDigest(supabase, subscriptions, send) {
+  const cutoff = new Date(Date.now() - 2 * 60_000).toISOString();
+  const stale = new Date(Date.now() - 60 * 60_000).toISOString();
+  const { data: events } = await supabase
+    .from("hemma_events")
+    .select("id, actor, kind, text, created_at")
+    .is("notified_at", null)
+    .lte("created_at", cutoff)
+    .order("created_at")
+    .limit(200);
+  if (!events?.length) return 0;
+
+  const { data: settings } = await supabase.from("hemma_settings").select("person, notify_activity");
+  const wants = new Set((settings ?? []).filter((s) => s.notify_activity).map((s) => s.person));
+
+  let notified = 0;
+  for (const actor of ["Hannes", "Elvira"]) {
+    const recipient = OTHER[actor];
+    const mine = events.filter((e) => e.actor === actor && e.created_at >= stale);
+    const targets = subscriptions.filter((s) => s.person === recipient);
+    if (!mine.length || !wants.has(recipient) || !targets.length) continue;
+
+    const parts = Object.entries(VERBS)
+      .map(([kind, verb]) => {
+        const texts = mine.filter((e) => e.kind === kind).map((e) => e.text);
+        if (!texts.length) return null;
+        const shown = texts.slice(0, 4).join(", ") + (texts.length > 4 ? ` +${texts.length - 4}` : "");
+        return `${verb} ${shown}`;
+      })
+      .filter(Boolean);
+    await send(targets, { title: `${actor} i Hemma`, body: `${actor} ${parts.join(" · ")}`, tag: `activity-${actor}` });
+    notified += 1;
+  }
+
+  // Allt behandlat markeras, även sådant som ingen ville ha, så att inget skickas i efterhand.
+  await supabase.from("hemma_events").update({ notified_at: new Date().toISOString() }).in("id", events.map((e) => e.id));
+  return notified;
+}
+
+/** Garantier, försäkringar och kontrakt som går ut inom 30 dagar. */
+async function expiringDocuments(supabase, subscriptions, send) {
+  const today = new Date().toISOString().slice(0, 10);
+  const limit = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+  const { data: docs } = await supabase
+    .from("documents")
+    .select("id, title, original_filename, category, expires_on")
+    .is("expiry_notified_at", null)
+    .gte("expires_on", today)
+    .lte("expires_on", limit);
+  let count = 0;
+  for (const doc of docs ?? []) {
+    const name = doc.title ?? doc.original_filename ?? "Ett dokument";
+    const date = new Date(`${doc.expires_on}T12:00:00Z`).toLocaleDateString("sv-SE", { day: "numeric", month: "long" });
+    const delivered = await send(subscriptions, {
+      title: "Går snart ut",
+      body: `${name} går ut ${date}.`,
+      tag: `expiry-${doc.id}`,
+    });
+    if (delivered) {
+      await supabase.from("documents").update({ expiry_notified_at: new Date().toISOString() }).eq("id", doc.id);
+      count += 1;
+    }
+  }
+  return count;
+}
+
 export default async function handler(request, response) {
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret || request.headers.authorization !== `Bearer ${cronSecret}`) {
@@ -110,6 +186,15 @@ export default async function handler(request, response) {
   if (subscriptionsError || todosError || shoppingError) {
     console.error({ subscriptionsError, todosError, shoppingError });
     return json(response, 500, { error: "Could not fetch notification data" });
+  }
+
+  // Röstinkorgen från Home Assistant körs oavsett om någon har notiser påslagna.
+  let homeAssistant = null;
+  try {
+    homeAssistant = await importFromHomeAssistant(supabase);
+  } catch (error) {
+    console.error("Home Assistant-import misslyckades", error);
+    homeAssistant = { error: String(error?.message ?? error) };
   }
 
   if (!subscriptions?.length) {
@@ -168,6 +253,8 @@ export default async function handler(request, response) {
   }
 
   const digest = await weeklyDigest(supabase, subscriptions, send);
+  const activity = await activityDigest(supabase, subscriptions, send);
+  const expiring = await expiringDocuments(supabase, subscriptions, send);
 
-  return json(response, 200, { ok: true, sent, digest });
+  return json(response, 200, { ok: true, sent, digest, activity, expiring, homeAssistant });
 }

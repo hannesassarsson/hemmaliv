@@ -26,8 +26,39 @@ export type DocumentRow = {
   summary: string | null;
   ai_status: "pending" | "done" | "failed";
   ai_error: string | null;
+  expires_on: string | null;
   created_at: string;
 };
+
+export async function updateDocument(id: string, patch: Partial<Pick<DocumentRow, "expires_on">>) {
+  const { error } = await supabase
+    .from("documents")
+    .update({ ...patch, expiry_notified_at: null })
+    .eq("id", id);
+  if (error) throw error;
+}
+
+export type MonthSpend = { month: string; label: string; total: number; byPerson: Record<string, number> };
+
+/** Summerar belopp per månad (dokumentets datum, annars uppladdningsdatum) för de senaste månaderna. */
+export function monthlySpend(docs: DocumentRow[], months = 6, now = new Date()): MonthSpend[] {
+  const result: MonthSpend[] = [];
+  for (let i = months - 1; i >= 0; i -= 1) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    result.push({ month, label: d.toLocaleDateString("sv-SE", { month: "short" }), total: 0, byPerson: {} });
+  }
+  for (const doc of docs) {
+    if (doc.amount === null || doc.category !== "kvitto") continue;
+    const month = (doc.document_date ?? doc.created_at).slice(0, 7);
+    const bucket = result.find((r) => r.month === month);
+    if (!bucket) continue;
+    bucket.total += doc.amount;
+    const who = doc.uploaded_by ?? "Okänd";
+    bucket.byPerson[who] = (bucket.byPerson[who] ?? 0) + doc.amount;
+  }
+  return result;
+}
 
 export async function fetchDocuments(): Promise<DocumentRow[]> {
   const { data, error } = await supabase

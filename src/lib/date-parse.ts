@@ -121,3 +121,35 @@ export function parseTaskText(input: string, now = new Date()): ParsedTask {
 
   return { text, deadline: null, phrase: null };
 }
+
+export type RepeatInterval = "day" | "week" | "2weeks" | "month";
+
+export const REPEAT_OPTIONS: { value: RepeatInterval | ""; label: string }[] = [
+  { value: "", label: "Upprepas inte" },
+  { value: "day", label: "Varje dag" },
+  { value: "week", label: "Varje vecka" },
+  { value: "2weeks", label: "Varannan vecka" },
+  { value: "month", label: "Varje månad" },
+];
+
+function step(date: Date, interval: RepeatInterval) {
+  const d = new Date(date);
+  if (interval === "day") d.setDate(d.getDate() + 1);
+  else if (interval === "week") d.setDate(d.getDate() + 7);
+  else if (interval === "2weeks") d.setDate(d.getDate() + 14);
+  else {
+    // Månadssteg som stannar på sista dagen i korta månader (31 jan -> 28 feb).
+    const day = d.getDate();
+    d.setDate(1);
+    d.setMonth(d.getMonth() + 1);
+    d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+  }
+  return d;
+}
+
+/** Nästa deadline efter att en återkommande uppgift klarats: minst ett steg fram och efter nu. */
+export function nextOccurrence(deadline: Date | null, interval: RepeatInterval, now = new Date()): Date {
+  let next = step(deadline ?? now, interval);
+  while (next <= now) next = step(next, interval);
+  return next;
+}

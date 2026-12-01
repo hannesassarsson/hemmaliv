@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { parseTaskText, quickDeadline, type QuickDeadline } from "../src/lib/date-parse.ts";
+import { nextOccurrence, parseTaskText, quickDeadline, type QuickDeadline } from "../src/lib/date-parse.ts";
 // tisdag 1 dec 2026 14:30 lokal tid
 const now = new Date(2026, 11, 1, 14, 30);
 const f = (d: Date | null) => d ? `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")} ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}` : "null";
@@ -42,4 +42,20 @@ for (const [kind, expected] of quick) {
 
 test("idag efter kl 18 blir om en timme", () => {
   assert.equal(f(quickDeadline("idag", new Date(2026, 11, 1, 21, 5))), "2026-12-01 22:15");
+});
+
+test("återkommande varje vecka flyttar en vecka från deadline", () => {
+  assert.equal(f(nextOccurrence(new Date(2026, 11, 6, 10, 0), "week", now)), "2026-12-13 10:00");
+});
+
+test("återkommande som missats hoppar fram förbi nu", () => {
+  assert.equal(f(nextOccurrence(new Date(2026, 10, 1, 9, 0), "week", now)), "2026-12-06 09:00");
+});
+
+test("varje månad från 31 januari blir sista februari", () => {
+  assert.equal(f(nextOccurrence(new Date(2027, 0, 31, 9, 0), "month", new Date(2027, 0, 31, 10, 0))), "2027-02-28 09:00");
+});
+
+test("utan deadline räknas från nu", () => {
+  assert.equal(f(nextOccurrence(null, "day", now)), "2026-12-02 14:30");
 });

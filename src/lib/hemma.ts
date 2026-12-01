@@ -27,6 +27,7 @@ export type TodoItem = {
   done: boolean;
   recurring: boolean;
   list_type: ListType;
+  repeat_interval: "day" | "week" | "2weeks" | "month" | null;
   deadline: string | null;
   reminder: string | null;
   notified_at: string | null;
@@ -133,6 +134,12 @@ export async function updateShopping(id: string, patch: Partial<ShoppingItem>) {
   if (error) throw error;
 }
 
+/** Lägger tillbaka en borttagen vara exakt som den var (för Ångra). */
+export async function restoreShopping(item: ShoppingItem) {
+  const { error } = await supabase.from("shopping_items").insert(item);
+  if (error) throw error;
+}
+
 export async function deleteShopping(id: string) {
   const { error } = await supabase.from("shopping_items").delete().eq("id", id);
   if (error) throw error;
@@ -178,6 +185,12 @@ export async function addTodo(
 
 export async function updateTodo(id: string, patch: Partial<TodoItem>) {
   const { error } = await supabase.from("todo_items").update(patch).eq("id", id);
+  if (error) throw error;
+}
+
+/** Lägger tillbaka en borttagen uppgift exakt som den var (för Ångra). */
+export async function restoreTodo(item: TodoItem) {
+  const { error } = await supabase.from("todo_items").insert(item);
   if (error) throw error;
 }
 

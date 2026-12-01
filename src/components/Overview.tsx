@@ -7,6 +7,7 @@ import {
   CloudSnow,
   Cloud,
   Droplets,
+  Activity,
   ChevronRight,
   ListChecks,
   Loader2,
@@ -30,6 +31,7 @@ import {
 import { dayLabel, fetchFamilyEvents, fetchTraining, timeLabel, type CalendarEvent } from "@/lib/calendars";
 import { fetchWeather, HOME_LOCATION, weatherText } from "@/lib/weather";
 import { usePerson } from "@/lib/person-context";
+import { fetchRecentEvents, type HemmaEvent } from "@/lib/settings";
 
 function WeatherIcon({ code, className }: { code: number; className?: string }) {
   if (code === 0 || code === 1) return <Sun className={className} />;
@@ -39,6 +41,35 @@ function WeatherIcon({ code, className }: { code: number; className?: string }) 
   if ([71, 73, 75, 77, 85, 86].includes(code)) return <CloudSnow className={className} />;
   if ([95, 96, 99].includes(code)) return <CloudLightning className={className} />;
   return <Cloud className={className} />;
+}
+
+const EVENT_VERBS: Record<string, string> = {
+  shopping_added: "lade till",
+  shopping_done: "handlade",
+  todo_added: "lade till uppgiften",
+  todo_done: "klarade",
+};
+
+function sinceLabel(iso: string) {
+  const minutes = Math.round((Date.now() - Date.parse(iso)) / 60_000);
+  if (minutes < 1) return "nyss";
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  return hours < 24 ? `${hours} h` : "igår";
+}
+
+/** Slår ihop följdändringar av samma person och typ, t.ex. "lade till mjölk, ägg, bröd". */
+function groupEvents(events: HemmaEvent[]) {
+  const groups: { key: string; actor: string; kind: string; texts: string[]; at: string }[] = [];
+  for (const e of events) {
+    const last = groups[groups.length - 1];
+    if (last && last.actor === e.actor && last.kind === e.kind && Date.parse(last.at) - Date.parse(e.created_at) < 30 * 60_000) {
+      last.texts.push(e.text);
+    } else {
+      groups.push({ key: String(e.id), actor: e.actor, kind: e.kind, texts: [e.text], at: e.created_at });
+    }
+  }
+  return groups.slice(0, 5);
 }
 
 function greeting(person: string | null) {
@@ -52,6 +83,7 @@ type Destination = "handla" | "attgora" | "mat";
 export function Overview({ onNavigate }: { onNavigate: (tab: Destination) => void }) {
   const { person } = usePerson();
   const mealPlan = useQuery({ queryKey: ["mealPlan"], queryFn: fetchMealPlan });
+  const activity = useQuery({ queryKey: ["activity"], queryFn: fetchRecentEvents, refetchInterval: 60_000 });
 
   const weather = useQuery({ queryKey: ["weather"], queryFn: fetchWeather, staleTime: 10 * 60_000 });
   const training = useQuery({ queryKey: ["training"], queryFn: fetchTraining, staleTime: 5 * 60_000 });
@@ -226,6 +258,28 @@ export function Overview({ onNavigate }: { onNavigate: (tab: Destination) => voi
           </div>
         </button>
       </div>
+
+      {(activity.data?.length ?? 0) > 0 && (
+        <div>
+          <h2 className="mb-2 flex items-center gap-2 text-lg text-foreground">
+            <Activity className="size-5" />
+            Senast hänt
+          </h2>
+          <ul className="space-y-1.5 rounded-2xl border border-border bg-card p-3 shadow-soft">
+            {groupEvents(activity.data ?? []).map((g) => (
+              <li key={g.key} className="flex items-baseline justify-between gap-3 text-sm">
+                <span className="min-w-0 text-foreground">
+                  <span className="font-medium">{g.actor === person ? "Du" : g.actor}</span>{" "}
+                  <span className="text-muted-foreground">{EVENT_VERBS[g.kind] ?? "ändrade"}</span>{" "}
+                  {g.texts.slice(0, 3).join(", ")}
+                  {g.texts.length > 3 ? ` +${g.texts.length - 3}` : ""}
+                </span>
+                <span className="shrink-0 text-xs text-muted-foreground">{sinceLabel(g.at)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div>
         <h2 className="mb-2 flex items-center gap-2 text-lg text-foreground">

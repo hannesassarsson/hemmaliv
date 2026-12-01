@@ -9,6 +9,7 @@ import {
   deleteTodo,
   fetchTodos,
   formatDeadline,
+  restoreTodo,
   fromLocalInput,
   sortTodos,
   toLocalInput,
@@ -17,7 +18,15 @@ import {
   type TodoItem,
 } from "@/lib/hemma";
 import { notifyOthers } from "@/lib/notify";
-import { QUICK_DEADLINES, parseTaskText, quickDeadline } from "@/lib/date-parse";
+import { EditableText } from "@/components/EditableText";
+import {
+  QUICK_DEADLINES,
+  REPEAT_OPTIONS,
+  nextOccurrence,
+  parseTaskText,
+  quickDeadline,
+  type RepeatInterval,
+} from "@/lib/date-parse";
 import { usePerson } from "@/lib/person-context";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -85,7 +94,39 @@ export function TodoLists() {
     onSuccess: invalidate,
     onError: () => toast.error("Kunde inte spara ändringen"),
   });
-  const remove = useMutation({ mutationFn: deleteTodo, onSuccess: invalidate });
+  const remove = useMutation({
+    mutationFn: (item: TodoItem) => deleteTodo(item.id),
+    onSuccess: (_data, item) => {
+      invalidate();
+      toast(`”${item.text}” borttagen`, {
+        action: {
+          label: "Ångra",
+          onClick: () =>
+            void restoreTodo(item)
+              .then(invalidate)
+              .catch(() => toast.error("Kunde inte ångra")),
+        },
+      });
+    },
+    onError: () => toast.error("Kunde inte ta bort punkten"),
+  });
+
+  // Återkommande uppgift med intervall: flytta fram deadline i stället för att bocka av.
+  const completeRepeating = (item: TodoItem, interval: RepeatInterval) => {
+    const current = item.deadline ? new Date(item.deadline) : null;
+    const next = nextOccurrence(current, interval);
+    const offset = item.deadline && item.reminder ? Date.parse(item.deadline) - Date.parse(item.reminder) : null;
+    update.mutate({
+      id: item.id,
+      patch: {
+        deadline: next.toISOString(),
+        reminder: offset ? new Date(next.getTime() - offset).toISOString() : null,
+        notified_at: null,
+        completed_by: person ?? null,
+      },
+    });
+    toast.success(`Klart! Nästa gång ${formatDeadline(next.toISOString())}`);
+  };
 
   const items = sortTodos(all.filter((i) => i.list_type === active));
   const doneCount = items.filter((i) => i.done).length;
@@ -172,6 +213,10 @@ export function TodoLists() {
                 <Checkbox
                   checked={item.done}
                   onCheckedChange={(checked) => {
+                    if (checked && item.repeat_interval) {
+                      completeRepeating(item, item.repeat_interval);
+                      return;
+                    }
                     update.mutate({
                       id: item.id,
                       patch: {
@@ -190,11 +235,12 @@ export function TodoLists() {
                   aria-label={`Bocka av ${item.text}`}
                 />
                 <div className="min-w-0 flex-1">
-                  <p
+                  <EditableText
+                    value={item.text}
+                    label={`texten för ${item.text}`}
+                    onSave={(next) => update.mutate({ id: item.id, patch: { text: next } })}
                     className={`text-base ${item.done ? "text-muted-foreground line-through" : "text-foreground"}`}
-                  >
-                    {item.text}
-                  </p>
+                  />
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     Tillagd av {item.added_by ?? "okänd"}
                     {item.completed_by ? ` · klar av ${item.completed_by}` : ""}
@@ -216,7 +262,7 @@ export function TodoLists() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => remove.mutate(item.id)}
+                  onClick={() => remove.mutate(item)}
                   aria-label={`Ta bort ${item.text}`}
                   className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground active:bg-accent"
                 >
@@ -225,20 +271,45 @@ export function TodoLists() {
               </div>
 
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    update.mutate({ id: item.id, patch: { recurring: !item.recurring } })
-                  }
-                  className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs ${
-                    item.recurring
+                <label
+                  className={`relative flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs ${
+                    item.repeat_interval || item.recurring
                       ? "bg-primary text-primary-foreground"
                       : "border border-border text-muted-foreground"
                   }`}
                 >
                   <Repeat className="size-3.5" />
-                  Återkommande
-                </button>
+                  {item.repeat_interval
+                    ? REPEAT_OPTIONS.find((o) => o.value === item.repeat_interval)?.label
+                    : item.recurring
+                      ? "Återkommande"
+                      : "Upprepa"}
+                  <select
+                    value={item.repeat_interval ?? ""}
+                    onChange={(e) => {
+                      const value = (e.target.value || null) as RepeatInterval | null;
+                      update.mutate({
+                        id: item.id,
+                        patch: {
+                          repeat_interval: value,
+                          recurring: false,
+                          // Ett intervall behöver en deadline att räkna från.
+                          ...(value && !item.deadline
+                            ? { deadline: nextOccurrence(null, value).toISOString(), notified_at: null }
+                            : {}),
+                        },
+                      });
+                    }}
+                    aria-label="Upprepa"
+                    className="absolute inset-0 cursor-pointer opacity-0"
+                  >
+                    {REPEAT_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <button
                   type="button"
                   onClick={() => setDeadlineFor(deadlineFor === item.id ? null : item.id)}

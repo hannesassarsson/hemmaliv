@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Dumbbell, FileText, Home, ListChecks, LogOut, Moon, Settings, ShoppingBasket, Sun, UtensilsCrossed, X } from "lucide-react";
+import { Dumbbell, FileText, Home, ListChecks, Moon, Settings, ShoppingBasket, Sun, UtensilsCrossed, X } from "lucide-react";
 import { Documents } from "@/components/Documents";
 import { LoginScreen, NewPasswordScreen, NotMemberScreen } from "@/components/LoginScreen";
 import { MealPlanner } from "@/components/MealPlanner";
-import { NotificationsCard } from "@/components/NotificationsCard";
 import { Overview } from "@/components/Overview";
+import { SettingsPanel } from "@/components/SettingsPanel";
 import { ShoppingList } from "@/components/ShoppingList";
 import { TodoLists } from "@/components/TodoLists";
 import { Training } from "@/components/Training";
@@ -31,7 +31,7 @@ const tabFromHash = (): Tab => {
 };
 
 export default function App() {
-  const { status, person, email, signOut } = usePerson();
+  const { status, person } = usePerson();
   const { theme, toggle } = useTheme();
   const [tab, setTabState] = useState<Tab>(tabFromHash);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -54,15 +54,17 @@ export default function App() {
   }, [person]);
 
   useEffect(() => {
-    if (status !== "ready") {
+    // Rensa sparad data vid utloggning, men inte medan inloggningen kontrolleras vid start.
+    if (status === "signedOut" || status === "notMember") {
       queryClient.clear();
       return;
     }
+    if (status !== "ready") return;
     const invalidate = (key: string) => () => queryClient.invalidateQueries({ queryKey: [key] });
     const channel = supabase
       .channel("hemma-sync")
-      .on("postgres_changes", { event: "*", schema: "public", table: "shopping_items" }, invalidate("shopping"))
-      .on("postgres_changes", { event: "*", schema: "public", table: "todo_items" }, invalidate("todos"))
+      .on("postgres_changes", { event: "*", schema: "public", table: "shopping_items" }, () => { invalidate("shopping")(); invalidate("activity")(); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "todo_items" }, () => { invalidate("todos")(); invalidate("activity")(); })
       .on("postgres_changes", { event: "*", schema: "public", table: "meal_plan" }, invalidate("mealPlan"))
       .on("postgres_changes", { event: "*", schema: "public", table: "meal_ideas" }, invalidate("mealIdeas"))
       .on("postgres_changes", { event: "*", schema: "public", table: "documents" }, invalidate("documents"))
@@ -82,14 +84,7 @@ export default function App() {
       </div>
     </header>
     <main className="flex-1 space-y-5 px-4 pb-28 pt-4">
-      {settingsOpen && <section className="space-y-3">
-        <h2 className="text-lg text-foreground">Inställningar</h2>
-        <NotificationsCard />
-        <div className="rounded-2xl border border-border bg-card p-4 shadow-soft">
-          <p className="text-sm text-foreground">{email}</p>
-          <button type="button" onClick={() => void signOut()} className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-border text-sm"><LogOut className="size-4" />Logga ut</button>
-        </div>
-      </section>}
+      {settingsOpen && <SettingsPanel />}
       {!settingsOpen && <>{tab === "oversikt" && <Overview onNavigate={setTab} />}{tab === "handla" && <ShoppingList />}{tab === "attgora" && <TodoLists />}{tab === "mat" && <MealPlanner />}{tab === "traning" && <Training />}{tab === "dokument" && <Documents />}</>}
     </main>
     <nav className="fixed inset-x-0 bottom-0 z-30 mx-auto w-full max-w-lg border-t border-border bg-background/95 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 backdrop-blur"><div className="flex">{tabs.map(([key, label, Icon]) => <button key={key} type="button" onClick={() => setTab(key)} className={`flex flex-1 flex-col items-center gap-1 rounded-xl py-2 text-xs ${tab === key && !settingsOpen ? "text-primary" : "text-muted-foreground"}`}><Icon className="size-5" />{label}</button>)}</div></nav>

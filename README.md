@@ -12,6 +12,11 @@ En fristående, mobilförst hushållsapp för en delad handlarlista, personliga 
 
 Butikssortering är regelbaserad och körs i webbläsaren. Appen har därmed inget beroende av Lovable eller en AI-tjänst.
 
+## Röst: Siri och Home Assistant
+
+- **Siri:** `POST /api/quick-add` med `Authorization: Bearer <nyckel>` och `{"text": "mjölk, ägg"}` lägger till varor. Nyckeln skapas per person under Inställningar i appen, där det även finns instruktioner för en iOS-genväg.
+- **Home Assistant:** sätt `HA_URL` (extern adress, t.ex. Nabu Casa) och `HA_TOKEN` (long-lived access token) i Vercel. Varje körning av `/api/notifications` flyttar varor från Home Assistants inköpslista (`HA_TODO_ENTITY`, standard `todo.inkopslista`) till handlarlistan, så att "lägg till mjölk på inköpslistan" till röstassistenten hamnar i Hemma.
+
 ## Tester
 
 `npm test` kör enhetstesterna i `tests/` (bland annat tolkningen av svenska tidsuttryck som "imorgon 9").

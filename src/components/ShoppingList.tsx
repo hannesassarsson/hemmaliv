@@ -25,11 +25,13 @@ import {
   deleteShopping,
   fetchShopping,
   formatDeadline,
+  restoreShopping,
   fromLocalInput,
   toLocalInput,
   updateShopping,
   type ShoppingItem,
 } from "@/lib/hemma";
+import { EditableText } from "@/components/EditableText";
 import { notifyOthers } from "@/lib/notify";
 import { usePerson } from "@/lib/person-context";
 import { CATEGORY_LABEL, categoryIndex, guessCategory, normalizeCategory } from "@/lib/store-order";
@@ -87,20 +89,44 @@ export function ShoppingList() {
     .filter((s) => !onList.has(s.key))
     .slice(0, 16);
 
+  // Ändringar syns direkt (även med dålig täckning i affären) och skickas när nätet finns.
   const update = useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: Partial<ShoppingItem> }) =>
       updateShopping(id, patch),
-    onSuccess: (_data, { patch }) => {
+    onMutate: async ({ id, patch }) => {
+      await queryClient.cancelQueries({ queryKey: ["shopping"] });
+      const previous = queryClient.getQueryData<ShoppingItem[]>(["shopping"]);
+      queryClient.setQueryData<ShoppingItem[]>(["shopping"], (old) =>
+        old?.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+      );
+      return { previous };
+    },
+    onError: (_error, _variables, context) => {
+      if (context?.previous) queryClient.setQueryData(["shopping"], context.previous);
+      toast.error("Kunde inte spara ändringen");
+    },
+    onSettled: (_data, _error, { patch }) => {
       invalidate();
       // Avbockning uppdaterar köphistoriken i databasen.
       if (patch.done) queryClient.invalidateQueries({ queryKey: ["shoppingHistory"] });
     },
-    onError: () => toast.error("Kunde inte spara ändringen"),
   });
 
   const remove = useMutation({
-    mutationFn: (id: string) => deleteShopping(id),
-    onSuccess: invalidate,
+    mutationFn: (item: ShoppingItem) => deleteShopping(item.id),
+    onSuccess: (_data, item) => {
+      invalidate();
+      toast(`”${item.text}” borttagen`, {
+        action: {
+          label: "Ångra",
+          onClick: () =>
+            void restoreShopping(item)
+              .then(invalidate)
+              .catch(() => toast.error("Kunde inte ångra")),
+        },
+      });
+    },
+    onError: () => toast.error("Kunde inte ta bort varan"),
   });
 
   const clear = useMutation({
@@ -342,11 +368,12 @@ export function ShoppingList() {
                     aria-label={`Bocka av ${item.text}`}
                   />
                   <div className="min-w-0 flex-1">
-                    <p
+                    <EditableText
+                      value={item.text}
+                      label={`namnet på ${item.text}`}
+                      onSave={(next) => update.mutate({ id: item.id, patch: { text: next } })}
                       className={`truncate text-base ${item.done ? "text-muted-foreground line-through" : "text-foreground"}`}
-                    >
-                      {item.text}
-                    </p>
+                    />
                     <p className="mt-0.5 text-xs text-muted-foreground">
                       Tillagd av {item.added_by ?? "okänd"}
                       {item.completed_by ? ` · bockad av ${item.completed_by}` : ""}
@@ -413,7 +440,7 @@ export function ShoppingList() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => remove.mutate(item.id)}
+                    onClick={() => remove.mutate(item)}
                     aria-label={`Ta bort ${item.text}`}
                     className="ml-auto flex size-9 items-center justify-center rounded-full text-muted-foreground active:bg-accent"
                   >

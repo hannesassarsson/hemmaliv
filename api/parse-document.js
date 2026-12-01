@@ -14,6 +14,7 @@ const RESPONSE_SCHEMA = {
     amount: { type: "number", nullable: true },
     issuer: { type: "string", nullable: true },
     summary: { type: "string" },
+    expires_on: { type: "string", nullable: true },
   },
   required: ["category", "title", "summary"],
 };
@@ -27,6 +28,7 @@ Läs dokumentet och svara ENDAST med ett JSON-objekt enligt schemat:
 - amount: totalbelopp i kronor som ett tal (utan "kr" eller mellanslag), eller null om dokumentet inte har ett belopp.
 - issuer: butik, företag eller avsändare, eller null.
 - summary: en kort mening (max ~15 ord) som sammanfattar vad dokumentet är.
+- expires_on: för garanti, försäkring eller kontrakt – datumet då det går ut eller måste förnyas (YYYY-MM-DD). Räkna ut det om dokumentet anger en giltighetstid, t.ex. "3 års garanti" från inköpsdatum. Annars null.
 
 Om det är ett kvitto, sätt category till "kvitto" och amount till totalsumman. Gissa aldrig vilt — sätt null när du är osäker.`;
 
@@ -74,6 +76,7 @@ export default async function handler(request, response) {
         amount: extracted.amount ?? null,
         issuer: extracted.issuer ?? null,
         summary: extracted.summary ?? null,
+        expires_on: /^\d{4}-\d{2}-\d{2}$/.test(extracted.expires_on ?? "") ? extracted.expires_on : null,
         raw_ai: extracted,
       })
       .eq("id", id);

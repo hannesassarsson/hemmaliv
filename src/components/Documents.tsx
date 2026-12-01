@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, FileText, Loader2, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { CalendarClock, ExternalLink, FileText, Loader2, Plus, RotateCcw, Trash2, Wallet } from "lucide-react";
 import { toast } from "sonner";
 
 import {
@@ -10,7 +10,9 @@ import {
   formatAmount,
   formatDocDate,
   getDocumentUrl,
+  monthlySpend,
   retryParse,
+  updateDocument,
   uploadDocument,
   type DocumentCategory,
   type DocumentRow,
@@ -18,6 +20,73 @@ import {
 import { usePerson } from "@/lib/person-context";
 
 const FILTERS: (DocumentCategory | "alla")[] = ["alla", "kvitto", "forsakring", "garanti", "kontrakt", "ovrigt"];
+
+const EXPIRING_CATEGORIES: DocumentCategory[] = ["garanti", "forsakring", "kontrakt"];
+
+function SpendCard({ documents }: { documents: DocumentRow[] }) {
+  const months = monthlySpend(documents);
+  const max = Math.max(...months.map((m) => m.total), 1);
+  const thisMonth = months[months.length - 1]!;
+  if (!months.some((m) => m.total > 0)) return null;
+  const people = Object.entries(thisMonth.byPerson).sort((a, b) => b[1] - a[1]);
+
+  return (
+    <div className="rounded-2xl border border-border bg-card p-4 shadow-soft">
+      <div className="flex items-baseline justify-between gap-2">
+        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Wallet className="size-4" /> Kvitton denna månad
+        </p>
+        <p className="text-lg text-foreground">{formatAmount(thisMonth.total) ?? "0 kr"}</p>
+      </div>
+      {people.length > 0 && (
+        <p className="mt-0.5 text-right text-xs text-muted-foreground">
+          {people.map(([who, sum]) => `${who} ${formatAmount(sum)}`).join(" · ")}
+        </p>
+      )}
+      <div className="mt-3 flex h-20 items-end gap-2" role="img" aria-label="Kvitton per månad">
+        {months.map((m) => (
+          <div key={m.month} className="flex flex-1 flex-col items-center gap-1">
+            <div
+              className={`w-full rounded-md ${m === thisMonth ? "bg-primary" : "bg-primary/40"}`}
+              style={{ height: `${Math.max(4, (m.total / max) * 60)}px` }}
+              title={`${m.label}: ${formatAmount(m.total) ?? "0 kr"}`}
+            />
+            <span className="text-[10px] text-muted-foreground">{m.label}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ExpiryEditor({ doc }: { doc: DocumentRow }) {
+  const queryClient = useQueryClient();
+  const save = useMutation({
+    mutationFn: (value: string) => updateDocument(doc.id, { expires_on: value || null }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["documents"] }),
+    onError: () => toast.error("Kunde inte spara datumet"),
+  });
+  const daysLeft = doc.expires_on
+    ? Math.ceil((Date.parse(`${doc.expires_on}T12:00:00`) - Date.now()) / 86_400_000)
+    : null;
+
+  return (
+    <label className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+      <CalendarClock className="size-3.5 shrink-0" />
+      <span className={daysLeft !== null && daysLeft <= 30 ? "font-medium text-destructive" : ""}>
+        {daysLeft === null ? "Går ut:" : daysLeft < 0 ? "Gick ut" : daysLeft <= 30 ? `Går ut om ${daysLeft} dagar` : "Går ut"}
+      </span>
+      <input
+        type="date"
+        defaultValue={doc.expires_on ?? ""}
+        key={doc.expires_on ?? "none"}
+        onChange={(e) => save.mutate(e.target.value)}
+        className="h-8 rounded-lg border border-border bg-background px-2 text-xs text-foreground"
+        aria-label={`Utgångsdatum för ${doc.title ?? "dokumentet"}`}
+      />
+    </label>
+  );
+}
 
 export function Documents() {
   const { person } = usePerson();
@@ -102,6 +171,8 @@ export function Documents() {
         Kvitton, försäkringsbrev, garantier och andra dokument — foto eller PDF. En AI läser av dokumentet
         automatiskt och fyller i titel, datum och belopp.
       </p>
+
+      <SpendCard documents={documents} />
 
       <div className="flex gap-2 overflow-x-auto pb-1">
         {FILTERS.map((f) => (
@@ -195,6 +266,7 @@ export function Documents() {
                 </button>
               </div>
             </div>
+            {(EXPIRING_CATEGORIES.includes(doc.category) || doc.expires_on) && <ExpiryEditor doc={doc} />}
           </li>
         ))}
       </ul>
