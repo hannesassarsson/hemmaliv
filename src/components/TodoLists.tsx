@@ -17,6 +17,7 @@ import {
   type TodoItem,
 } from "@/lib/hemma";
 import { notifyOthers } from "@/lib/notify";
+import { QUICK_DEADLINES, parseTaskText, quickDeadline } from "@/lib/date-parse";
 import { usePerson } from "@/lib/person-context";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -64,9 +65,12 @@ export function TodoLists() {
   const listLabel = (t: ListType) =>
     t === "gemensamt" ? "gemensamma listan" : `${t === "hannes" ? "Hannes" : "Elviras"} lista`;
 
+  const parsed = parseTaskText(text);
+
   const add = useMutation({
-    mutationFn: (value: string) => addTodo(value, active, person ?? "Hannes"),
-    onSuccess: (_data, value) => {
+    mutationFn: ({ value, deadline }: { value: string; deadline: Date | null }) =>
+      addTodo(value, active, person ?? "Hannes", deadline?.toISOString() ?? null),
+    onSuccess: (_data, { value }) => {
       invalidate();
       notifyOthers(
         person,
@@ -122,16 +126,17 @@ export function TodoLists() {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (!text.trim()) return;
-          add.mutate(text.trim());
+          if (!parsed.text) return;
+          add.mutate({ value: parsed.text, deadline: parsed.deadline });
           setText("");
         }}
-        className="flex gap-2"
+        className="space-y-1.5"
       >
+        <div className="flex gap-2">
         <Input
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Ny punkt…"
+          placeholder="Ny punkt, t.ex. Betala hyran fredag"
           className="h-12 rounded-xl bg-card"
           aria-label="Ny att göra-punkt"
         />
@@ -139,6 +144,17 @@ export function TodoLists() {
           <Plus className="size-5" />
           <span className="sr-only">Lägg till</span>
         </Button>
+        </div>
+        {parsed.deadline ? (
+          <p className="flex items-center gap-1 px-1 text-xs text-clay">
+            <CalendarClock className="size-3.5" />
+            Deadline {formatDeadline(parsed.deadline.toISOString())}
+          </p>
+        ) : (
+          <p className="px-1 text-xs text-muted-foreground">
+            Tips: skriv t.ex. ”Ring tandläkaren imorgon 9” så sätts tiden automatiskt.
+          </p>
+        )}
       </form>
 
       <ul className="space-y-2">
@@ -285,7 +301,30 @@ export function TodoLists() {
 
               {deadlineFor === item.id ? (
                 <div className="mt-2 flex flex-wrap gap-2">
+                  <div className="flex w-full flex-wrap gap-1.5" role="group" aria-label="Snabbval">
+                    {QUICK_DEADLINES.map((option) => (
+                      <button
+                        key={option.key}
+                        type="button"
+                        onClick={() => {
+                          const deadline = quickDeadline(option.key).toISOString();
+                          update.mutate({
+                            id: item.id,
+                            patch: {
+                              deadline,
+                              reminder: reminderFor(deadline, reminderOffset(item)),
+                              notified_at: null,
+                            },
+                          });
+                        }}
+                        className="rounded-full border border-border px-3 py-1.5 text-xs text-foreground active:bg-accent"
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
                   <Input
+                    key={item.deadline ?? "none"}
                     type="datetime-local"
                     defaultValue={toLocalInput(item.deadline)}
                     onChange={(e) => {

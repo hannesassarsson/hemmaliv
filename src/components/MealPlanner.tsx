@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, CornerDownLeft, Loader2, ShoppingBasket, Sparkles } from "lucide-react";
-import { useMemo, useState } from "react";
+import { BookOpen, ChevronLeft, ChevronRight, CornerDownLeft, ExternalLink, Loader2, ShoppingBasket, Wand2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import {
@@ -15,6 +15,8 @@ import {
   mondayOf,
   saveMeal,
   saveMealIdea,
+  saveMealIdeaDetails,
+  type MealIdea,
 } from "@/lib/hemma";
 import { notifyOthers } from "@/lib/notify";
 import { authFetch, usePerson } from "@/lib/person-context";
@@ -22,22 +24,68 @@ import { CATEGORY_LABEL, categoryIndex, normalizeCategory } from "@/lib/store-or
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
+function DishDetails({ dish, idea }: { dish: string; idea: MealIdea | undefined }) {
+  const queryClient = useQueryClient();
+  const [url, setUrl] = useState(idea?.recipe_url ?? "");
+  const [notes, setNotes] = useState(idea?.notes ?? "");
+
+  const save = useMutation({
+    mutationFn: () => {
+      const trimmed = url.trim();
+      const recipe = trimmed && !/^https?:\/\//i.test(trimmed) ? `https://${trimmed}` : trimmed;
+      return saveMealIdeaDetails(dish, { recipe_url: recipe || null, notes: notes.trim() || null });
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["mealIdeas"] }),
+    onError: () => toast.error("Kunde inte spara receptet"),
+  });
+
+  const changed = (url.trim() || null) !== (idea?.recipe_url ?? null) || (notes.trim() || null) !== (idea?.notes ?? null);
+
+  return (
+    <div className="mt-2 space-y-2 rounded-xl bg-muted p-2">
+      <Input
+        value={url}
+        onChange={(e) => setUrl(e.target.value)}
+        onBlur={() => changed && save.mutate()}
+        inputMode="url"
+        placeholder="Länk till recept"
+        className="h-11 rounded-xl bg-card"
+        aria-label={`Receptlänk för ${dish}`}
+      />
+      <textarea
+        value={notes}
+        onChange={(e) => setNotes(e.target.value)}
+        onBlur={() => changed && save.mutate()}
+        rows={2}
+        placeholder="Anteckning, t.ex. dubbel sats och frys hälften"
+        className="w-full rounded-xl border border-border bg-card px-3 py-2 text-sm text-foreground"
+        aria-label={`Anteckning för ${dish}`}
+      />
+      <p className="px-1 text-xs text-muted-foreground">Sparas på rätten och syns varje gång ni planerar den.</p>
+    </div>
+  );
+}
+
 function DayField({
   day,
   date,
   value,
   ideas,
+  ideaFor,
   onSave,
 }: {
   day: string;
   date: string;
   value: string;
   ideas: string[];
+  ideaFor: (dish: string) => MealIdea | undefined;
   onSave: (dish: string) => void;
 }) {
   const [draft, setDraft] = useState(value);
   const [focused, setFocused] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
+  const idea = value ? ideaFor(value) : undefined;
 
   const shown = dirty ? draft : value;
 
@@ -55,9 +103,32 @@ function DayField({
 
   return (
     <div className="rounded-2xl border border-border bg-card p-3 shadow-soft">
-      <div className="flex items-baseline justify-between">
+      <div className="flex items-center justify-between gap-2">
         <span className="font-display text-base capitalize text-foreground">{day}</span>
-        <span className="text-xs text-muted-foreground">{date}</span>
+        <div className="flex items-center gap-1">
+          {idea?.recipe_url ? (
+            <a
+              href={idea.recipe_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex h-8 items-center gap-1 rounded-lg px-2 text-xs text-primary"
+            >
+              Recept <ExternalLink className="size-3" />
+            </a>
+          ) : null}
+          {value ? (
+            <button
+              type="button"
+              onClick={() => setShowDetails(!showDetails)}
+              aria-label={`Recept och anteckning för ${value}`}
+              aria-expanded={showDetails}
+              className={`flex size-8 items-center justify-center rounded-lg ${idea?.notes || idea?.recipe_url ? "text-primary" : "text-muted-foreground"}`}
+            >
+              <BookOpen className="size-4" />
+            </button>
+          ) : null}
+          <span className="text-xs text-muted-foreground">{date}</span>
+        </div>
       </div>
       <div className="relative mt-2">
         <Input
@@ -102,13 +173,17 @@ function DayField({
           </ul>
         ) : null}
       </div>
+      {idea?.notes && !showDetails ? (
+        <p className="mt-1.5 px-1 text-xs text-muted-foreground">{idea.notes}</p>
+      ) : null}
+      {showDetails && value ? <DishDetails key={value} dish={value} idea={idea} /> : null}
     </div>
   );
 }
 
 type Ingredient = { text: string; category: string; dishes: string[] };
 
-function ShoppingFromMenu({ dishes }: { dishes: string[] }) {
+function ShoppingFromMenu({ dishes, trigger }: { dishes: string[]; trigger: number }) {
   const { person } = usePerson();
   const queryClient = useQueryClient();
   const [suggestions, setSuggestions] = useState<Ingredient[] | null>(null);
@@ -156,23 +231,36 @@ function ShoppingFromMenu({ dishes }: { dishes: string[] }) {
     onError: () => toast.error("Kunde inte lägga till varorna"),
   });
 
+  // Startas från notisen "Veckan är planerad". Värdet vid montering räknas inte (t.ex. vid veckobyte).
+  const handledTrigger = useRef(trigger);
+  const container = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (trigger === handledTrigger.current) return;
+    handledTrigger.current = trigger;
+    suggest.mutate();
+    container.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trigger]);
+
   if (!dishes.length) return null;
 
   if (!suggestions) {
     return (
-      <Button
-        variant="secondary"
-        className="h-12 w-full rounded-xl"
-        disabled={suggest.isPending}
-        onClick={() => suggest.mutate()}
-      >
-        {suggest.isPending ? (
-          <Loader2 className="mr-2 size-4 animate-spin" />
-        ) : (
-          <Sparkles className="mr-2 size-4" />
-        )}
-        {suggest.isPending ? "Tar fram ingredienser…" : "Handla till veckans middagar"}
-      </Button>
+      <div ref={container}>
+        <Button
+          variant="secondary"
+          className="h-12 w-full rounded-xl"
+          disabled={suggest.isPending}
+          onClick={() => suggest.mutate()}
+        >
+          {suggest.isPending ? (
+            <Loader2 className="mr-2 size-4 animate-spin" />
+          ) : (
+            <ShoppingBasket className="mr-2 size-4" />
+          )}
+          {suggest.isPending ? "Tar fram ingredienser…" : "Handla till veckans middagar"}
+        </Button>
+      </div>
     );
   }
 
@@ -184,7 +272,7 @@ function ShoppingFromMenu({ dishes }: { dishes: string[] }) {
   };
 
   return (
-    <div className="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-soft">
+    <div ref={container} className="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-soft">
       <div>
         <p className="font-display text-base text-foreground">Förslag till handlarlistan</p>
         <p className="text-xs text-muted-foreground">Bocka ur det ni redan har hemma.</p>
@@ -227,6 +315,117 @@ function ShoppingFromMenu({ dishes }: { dishes: string[] }) {
   );
 }
 
+type MealSuggestion = { day: string; dish: string; isNew: boolean };
+
+function WeekSuggest({
+  emptyDays,
+  planned,
+  favorites,
+  recent,
+  onAccept,
+}: {
+  emptyDays: string[];
+  planned: string[];
+  favorites: string[];
+  recent: string[];
+  onAccept: (accepted: MealSuggestion[]) => Promise<void>;
+}) {
+  const [suggestions, setSuggestions] = useState<MealSuggestion[] | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+
+  const suggest = useMutation({
+    mutationFn: async () => {
+      const res = await authFetch("/api/meal-suggest", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ emptyDays, planned, favorites, recent }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { suggestions?: MealSuggestion[]; error?: string };
+      if (!res.ok) throw new Error(body.error ?? "Kunde inte ta fram förslag");
+      return (body.suggestions ?? []).sort((a, b) => DAYS.indexOf(a.day as never) - DAYS.indexOf(b.day as never));
+    },
+    onSuccess: (items) => {
+      setSuggestions(items);
+      setSelected(new Set(items.map((i) => i.day)));
+    },
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Något gick fel"),
+  });
+
+  const accept = useMutation({
+    mutationFn: () => onAccept((suggestions ?? []).filter((s) => selected.has(s.day))),
+    onSuccess: () => setSuggestions(null),
+    onError: () => toast.error("Kunde inte spara förslagen"),
+  });
+
+  if (!emptyDays.length) return null;
+
+  if (!suggestions) {
+    return (
+      <Button
+        variant="secondary"
+        className="h-12 w-full rounded-xl"
+        disabled={suggest.isPending}
+        onClick={() => suggest.mutate()}
+      >
+        {suggest.isPending ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Wand2 className="mr-2 size-4" />}
+        {suggest.isPending
+          ? "Tänker ut middagar…"
+          : emptyDays.length === 7
+            ? "Föreslå veckans middagar"
+            : `Föreslå middagar för ${emptyDays.length} tomma dagar`}
+      </Button>
+    );
+  }
+
+  return (
+    <div className="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-soft">
+      <div>
+        <p className="font-display text-base text-foreground">Förslag på middagar</p>
+        <p className="text-xs text-muted-foreground">Mest från era sparade rätter, utan det ni ätit nyligen.</p>
+      </div>
+      <ul className="space-y-1">
+        {suggestions.map((s) => (
+          <li key={s.day}>
+            <label className="flex items-center gap-3 rounded-xl px-1 py-2">
+              <input
+                type="checkbox"
+                checked={selected.has(s.day)}
+                onChange={() => {
+                  const next = new Set(selected);
+                  if (next.has(s.day)) next.delete(s.day);
+                  else next.add(s.day);
+                  setSelected(next);
+                }}
+                className="size-5 accent-primary"
+              />
+              <span className="w-16 shrink-0 text-xs capitalize text-muted-foreground">{s.day}</span>
+              <span className="min-w-0 flex-1 text-sm text-foreground">
+                {s.dish}
+                {s.isNew ? <span className="ml-1.5 rounded-full bg-accent px-1.5 py-0.5 text-[10px] text-accent-foreground">ny</span> : null}
+              </span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      <div className="flex gap-2">
+        <Button variant="ghost" className="h-11 rounded-xl" onClick={() => suggest.mutate()} disabled={suggest.isPending}>
+          {suggest.isPending ? <Loader2 className="size-4 animate-spin" /> : "Nya förslag"}
+        </Button>
+        <Button
+          className="h-11 flex-1 rounded-xl"
+          disabled={!selected.size || accept.isPending}
+          onClick={() => accept.mutate()}
+        >
+          Använd {selected.size} förslag
+        </Button>
+      </div>
+      <button type="button" onClick={() => setSuggestions(null)} className="h-9 w-full text-xs text-muted-foreground">
+        Avbryt
+      </button>
+    </div>
+  );
+}
+
 export function MealPlanner() {
   const queryClient = useQueryClient();
   const { person } = usePerson();
@@ -235,6 +434,7 @@ export function MealPlanner() {
 
   const { data: plan = [] } = useQuery({ queryKey: ["mealPlan"], queryFn: fetchMealPlan });
   const { data: ideas = [] } = useQuery({ queryKey: ["mealIdeas"], queryFn: fetchMealIdeas });
+  const [shopTrigger, setShopTrigger] = useState(0);
 
   const save = useMutation({
     mutationFn: async ({ day, dish }: { day: string; dish: string }) => {
@@ -244,6 +444,9 @@ export function MealPlanner() {
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ["mealPlan"] });
       queryClient.invalidateQueries({ queryKey: ["mealIdeas"] });
+      const wasLastEmpty =
+        variables.dish && DAYS.every((d) => d === variables.day || dishFor(d));
+      if (wasLastEmpty) nudgeShopping();
       notifyOthers(
         person,
         variables.dish
@@ -270,6 +473,32 @@ export function MealPlanner() {
 
   const dishFor = (day: string) =>
     plan.find((p) => p.week_start === currentWeek && p.day === day)?.dish_text ?? "";
+
+  const ideaFor = (dish: string) =>
+    ideas.find((i) => i.text.trim().toLowerCase() === dish.trim().toLowerCase());
+
+  const nudgeShopping = () =>
+    toast.success("Veckan är planerad!", {
+      action: { label: "Handla till veckan", onClick: () => setShopTrigger((n) => n + 1) },
+      duration: 10_000,
+    });
+
+  // Rätter från de tre senaste veckorna före den här, så att förslagen varieras.
+  const recentDishes = plan
+    .filter((p) => p.week_start < currentWeek && p.week_start >= isoDate(addDays(weekStart, -21)) && p.dish_text)
+    .map((p) => p.dish_text);
+
+  const acceptSuggestions = async (accepted: MealSuggestion[]) => {
+    for (const s of accepted) {
+      await saveMeal(currentWeek, s.day, s.dish);
+      await saveMealIdea(s.dish);
+    }
+    await queryClient.invalidateQueries({ queryKey: ["mealPlan"] });
+    queryClient.invalidateQueries({ queryKey: ["mealIdeas"] });
+    const filled = new Set([...DAYS.filter((d) => dishFor(d)), ...accepted.map((s) => s.day)]);
+    if (filled.size === DAYS.length) nudgeShopping();
+    else toast.success(`${accepted.length} middagar inlagda`);
+  };
 
   const archive = useMemo(() => {
     const weeks = Array.from(new Set(plan.map((p) => p.week_start)))
@@ -313,6 +542,15 @@ export function MealPlanner() {
         </Button>
       </div>
 
+      <WeekSuggest
+        key={`suggest-${currentWeek}`}
+        emptyDays={DAYS.filter((d) => !dishFor(d))}
+        planned={DAYS.map(dishFor).filter(Boolean)}
+        favorites={ideaTexts}
+        recent={recentDishes}
+        onAccept={acceptSuggestions}
+      />
+
       <div className="space-y-2">
         {DAYS.map((day, index) => (
           <DayField
@@ -324,6 +562,7 @@ export function MealPlanner() {
             })}
             value={dishFor(day)}
             ideas={ideaTexts}
+            ideaFor={ideaFor}
             onSave={(dish) => save.mutate({ day, dish })}
           />
         ))}
@@ -332,6 +571,7 @@ export function MealPlanner() {
       <ShoppingFromMenu
         key={currentWeek}
         dishes={DAYS.map(dishFor).filter(Boolean)}
+        trigger={shopTrigger}
       />
 
       <section className="space-y-2 pt-2">

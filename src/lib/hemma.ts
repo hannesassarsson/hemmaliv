@@ -42,7 +42,7 @@ export type MealPlanRow = {
   dish_text: string;
 };
 
-export type MealIdea = { id: string; text: string };
+export type MealIdea = { id: string; text: string; recipe_url: string | null; notes: string | null };
 
 export const DAYS = [
   "måndag",
@@ -90,11 +90,30 @@ export async function fetchShopping(): Promise<ShoppingItem[]> {
   return (data ?? []) as ShoppingItem[];
 }
 
-export async function addShopping(text: string, addedBy: Person) {
-  const { error } = await supabase
-    .from("shopping_items")
-    .insert({ text: text.trim(), added_by: addedBy });
+export type ShoppingHistoryItem = { key: string; text: string; times: number; last_bought: string };
+
+export async function fetchShoppingHistory(): Promise<ShoppingHistoryItem[]> {
+  const { data, error } = await supabase
+    .from("shopping_history")
+    .select("key, text, times, last_bought")
+    .order("times", { ascending: false })
+    .order("last_bought", { ascending: false })
+    .limit(40);
   if (error) throw error;
+  return (data ?? []) as ShoppingHistoryItem[];
+}
+
+export async function forgetShoppingHistory(key: string) {
+  const { error } = await supabase.from("shopping_history").delete().eq("key", key);
+  if (error) throw error;
+}
+
+/** Delar upp "mjölk, ägg, bröd" (komma, semikolon eller radbrytning) i separata varor. */
+export function splitShoppingInput(value: string) {
+  return value
+    .split(/[,;\n]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
 }
 
 /** Lägger in flera varor på en gång, t.ex. ingredienser från matsedeln. */
@@ -145,10 +164,15 @@ export async function fetchTodos(): Promise<TodoItem[]> {
   return (data ?? []) as TodoItem[];
 }
 
-export async function addTodo(text: string, listType: ListType, addedBy: Person) {
+export async function addTodo(
+  text: string,
+  listType: ListType,
+  addedBy: Person,
+  deadline: string | null = null,
+) {
   const { error } = await supabase
     .from("todo_items")
-    .insert({ text: text.trim(), list_type: listType, added_by: addedBy });
+    .insert({ text: text.trim(), list_type: listType, added_by: addedBy, deadline });
   if (error) throw error;
 }
 
@@ -223,6 +247,19 @@ export async function saveMealIdea(text: string) {
     .from("meal_ideas")
     .upsert({ text: clean }, { onConflict: "text", ignoreDuplicates: true });
   if (error && error.code !== "23505") throw error;
+}
+
+/** Sparar receptlänk och anteckning för en rätt (skapar rätten om den saknas). */
+export async function saveMealIdeaDetails(
+  text: string,
+  details: { recipe_url: string | null; notes: string | null },
+) {
+  const clean = text.trim();
+  if (!clean) return;
+  const { error } = await supabase
+    .from("meal_ideas")
+    .upsert({ text: clean, ...details }, { onConflict: "text" });
+  if (error) throw error;
 }
 
 /* ---------- Veckohjälp ---------- */

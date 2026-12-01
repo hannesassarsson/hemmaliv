@@ -12,6 +12,10 @@ En fristående, mobilförst hushållsapp för en delad handlarlista, personliga 
 
 Butikssortering är regelbaserad och körs i webbläsaren. Appen har därmed inget beroende av Lovable eller en AI-tjänst.
 
+## Tester
+
+`npm test` kör enhetstesterna i `tests/` (bland annat tolkningen av svenska tidsuttryck som "imorgon 9").
+
 ## Lokal körning
 
 1. Kopiera `.env.example` till `.env.local`.
@@ -41,6 +45,8 @@ Inloggning sker med Supabase Auth (e-post och lösenord). Ett konto får bara ti
 Migrationen `20261124120200_lock_down_rls.sql` stänger databasen och dokumentlagringen för alla som inte är medlemmar. Serverfunktionerna under `api/` kräver en inloggad medlem (utom `/api/notifications`, som skyddas av `CRON_SECRET`).
 
 ## Push-notiser
+
+På söndagar efter kl. 18 skickar samma endpoint en söndagssummering av kommande vecka (middagar, uppgifter och handlarlista), en gång per vecka.
 
 `/api/notifications` kontrollerar förfallna deadlines var femte minut och skickar web push till registrerade enheter. För att aktivera den, lägg in `VITE_VAPID_PUBLIC_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `SUPABASE_SERVICE_ROLE_KEY` och `CRON_SECRET` i Vercel. Alla utom den första är serverhemligheter och får aldrig börja med `VITE_`.
 

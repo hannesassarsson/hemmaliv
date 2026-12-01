@@ -14,6 +14,69 @@ const clock = (iso) =>
     minute: "2-digit",
   });
 
+const DAYS = ["måndag", "tisdag", "onsdag", "torsdag", "fredag", "lördag", "söndag"];
+
+/** Datum och klockslag i svensk tid. */
+function stockholmNow(date = new Date()) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("sv-SE", {
+      timeZone: "Europe/Stockholm",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      weekday: "short",
+      hourCycle: "h23",
+    })
+      .formatToParts(date)
+      .map((p) => [p.type, p.value]),
+  );
+  return { date: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour), weekday: parts.weekday };
+}
+
+const addDaysIso = (iso, days) => {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+};
+
+/** Söndag kväll: en sammanfattning av kommande vecka, en gång per vecka. */
+async function weeklyDigest(supabase, subscriptions, send) {
+  const local = stockholmNow();
+  if (!local.weekday.startsWith("sön") || local.hour < 18) return 0;
+
+  const nextMonday = addDaysIso(local.date, 1);
+  const { data: already } = await supabase.from("hemma_digest").select("week_start").eq("week_start", nextMonday).maybeSingle();
+  if (already) return 0;
+
+  // Markera först så att två samtidiga körningar inte skickar dubbelt.
+  const { error: claimError } = await supabase.from("hemma_digest").insert({ week_start: nextMonday });
+  if (claimError) return 0;
+
+  const weekEnd = `${addDaysIso(nextMonday, 7)}T00:00:00`;
+  const [{ data: meals }, { data: todos }, { data: shopping }] = await Promise.all([
+    supabase.from("meal_plan").select("day, dish_text").eq("week_start", nextMonday),
+    supabase.from("todo_items").select("deadline").eq("done", false),
+    supabase.from("shopping_items").select("id").eq("done", false),
+  ]);
+
+  const planned = (meals ?? []).filter((m) => m.dish_text?.trim());
+  const monday = planned.find((m) => m.day === DAYS[0])?.dish_text;
+  const dueThisWeek = (todos ?? []).filter((t) => t.deadline && t.deadline < weekEnd).length;
+  const openTodos = (todos ?? []).length;
+
+  const lines = [
+    planned.length === 7
+      ? `Alla middagar är planerade${monday ? ` – måndag: ${monday}` : ""}.`
+      : `${planned.length} av 7 middagar planerade.`,
+    `${openTodos} saker att göra${dueThisWeek ? `, ${dueThisWeek} med deadline i veckan` : ""}.`,
+    `${(shopping ?? []).length} varor på handlarlistan.`,
+  ];
+
+  await send(subscriptions, { title: "Inför veckan", body: lines.join(" "), tag: `digest-${nextMonday}` });
+  return 1;
+}
+
 export default async function handler(request, response) {
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret || request.headers.authorization !== `Bearer ${cronSecret}`) {
@@ -104,5 +167,7 @@ export default async function handler(request, response) {
     if (delivered) await supabase.from("shopping_items").update({ notified_at: now }).eq("id", item.id);
   }
 
-  return json(response, 200, { ok: true, sent });
+  const digest = await weeklyDigest(supabase, subscriptions, send);
+
+  return json(response, 200, { ok: true, sent, digest });
 }

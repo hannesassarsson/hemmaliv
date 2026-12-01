@@ -27,7 +27,7 @@ export function NotificationsCard({ promptOnly = false }: { promptOnly?: boolean
   }, []);
 
   if (state === "loading") return null;
-  if (promptOnly && state !== "off") return null;
+  if (promptOnly && state !== "off" && state !== "unsupported") return null;
 
   if (state === "unsupported") {
     return (

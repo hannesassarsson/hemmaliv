@@ -78,6 +78,32 @@ export async function uploadDocument(file: File, uploadedBy: Person): Promise<vo
   });
 }
 
+function mimeForPath(storagePath: string) {
+  if (storagePath.endsWith(".pdf")) return "application/pdf";
+  if (storagePath.endsWith(".png")) return "image/png";
+  return "image/jpeg";
+}
+
+/** Startar om AI-tolkningen för ett dokument där den misslyckades eller fastnade. */
+export async function retryParse(doc: Pick<DocumentRow, "id" | "storage_path" | "file_type">) {
+  const { error } = await supabase
+    .from("documents")
+    .update({ ai_status: "pending", ai_error: null })
+    .eq("id", doc.id);
+  if (error) throw error;
+  const res = await authFetch("/api/parse-document", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: doc.id,
+      storagePath: doc.storage_path,
+      mimeType: mimeForPath(doc.storage_path),
+      fileType: doc.file_type,
+    }),
+  });
+  if (!res.ok) throw new Error("Tolkningen misslyckades igen");
+}
+
 export async function getDocumentUrl(storagePath: string): Promise<string> {
   const { data, error } = await supabase.storage
     .from("documents")

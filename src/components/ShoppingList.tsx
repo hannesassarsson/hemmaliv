@@ -10,13 +10,17 @@ import {
   ShoppingCart,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import {
   QUICK_ITEMS,
-  addShopping,
+  addShoppingMany,
+  fetchShoppingHistory,
+  forgetShoppingHistory,
+  splitShoppingInput,
   clearDoneShopping,
   deleteShopping,
   fetchShopping,
@@ -28,7 +32,7 @@ import {
 } from "@/lib/hemma";
 import { notifyOthers } from "@/lib/notify";
 import { usePerson } from "@/lib/person-context";
-import { CATEGORY_LABEL, categoryIndex, normalizeCategory, type StoreCategory } from "@/lib/store-order";
+import { CATEGORY_LABEL, categoryIndex, guessCategory, normalizeCategory } from "@/lib/store-order";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -45,19 +49,52 @@ export function ShoppingList() {
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["shopping"] });
 
+  const { data: history = [] } = useQuery({
+    queryKey: ["shoppingHistory"],
+    queryFn: fetchShoppingHistory,
+    staleTime: 60_000,
+  });
+
   const add = useMutation({
-    mutationFn: (value: string) => addShopping(value, person ?? "Hannes"),
-    onSuccess: (_data, value) => {
+    mutationFn: (values: string[]) =>
+      addShoppingMany(
+        values.map((value) => {
+          const category = guessCategory(value);
+          return { text: value, category, sort_order: categoryIndex(category) };
+        }),
+        person ?? "Hannes",
+      ),
+    onSuccess: (_data, values) => {
       invalidate();
-      notifyOthers(person, `${person ?? "Någon"} lade till "${value}" i handlarlistan`);
+      if (values.length > 1) toast.success(`${values.length} varor tillagda`);
+      notifyOthers(person, `${person ?? "Någon"} lade till "${values.join(", ")}" i handlarlistan`);
     },
     onError: () => toast.error("Kunde inte lägga till varan"),
   });
 
+  const forget = useMutation({
+    mutationFn: forgetShoppingHistory,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["shoppingHistory"] }),
+  });
+
+  // Förslag: det ni brukar köpa och som inte redan står på listan. Fasta förslag fyller ut i början.
+  const onList = new Set(items.filter((i) => !i.done).map((i) => i.text.trim().toLowerCase()));
+  const suggestions = [
+    ...history.map((h) => ({ key: h.key, text: h.text, fromHistory: true })),
+    ...QUICK_ITEMS.map((q) => ({ key: q.toLowerCase(), text: q, fromHistory: false })),
+  ]
+    .filter((s, index, all) => all.findIndex((o) => o.key === s.key) === index)
+    .filter((s) => !onList.has(s.key))
+    .slice(0, 16);
+
   const update = useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: Partial<ShoppingItem> }) =>
       updateShopping(id, patch),
-    onSuccess: invalidate,
+    onSuccess: (_data, { patch }) => {
+      invalidate();
+      // Avbockning uppdaterar köphistoriken i databasen.
+      if (patch.done) queryClient.invalidateQueries({ queryKey: ["shoppingHistory"] });
+    },
     onError: () => toast.error("Kunde inte spara ändringen"),
   });
 
@@ -75,11 +112,36 @@ export function ShoppingList() {
   });
 
   const submit = (value: string) => {
-    const clean = value.trim();
-    if (!clean) return;
-    add.mutate(clean);
+    const values = splitShoppingInput(value);
+    if (!values.length) return;
+    add.mutate(values);
     setText("");
   };
+
+  // Håll skärmen tänd i butiksläget.
+  useEffect(() => {
+    if (!storeMode || !("wakeLock" in navigator)) return;
+    let lock: WakeLockSentinel | null = null;
+    let cancelled = false;
+    const request = async () => {
+      try {
+        lock = await navigator.wakeLock.request("screen");
+        if (cancelled) void lock.release();
+      } catch {
+        /* t.ex. låg batterinivå – inte kritiskt */
+      }
+    };
+    void request();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void request();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisible);
+      void lock?.release();
+    };
+  }, [storeMode]);
 
   const check = (item: ShoppingItem, checked: boolean) => {
     update.mutate({
@@ -95,7 +157,7 @@ export function ShoppingList() {
     if (!items.length) return;
     setSorting(true);
     try {
-      const result = { items: items.map((item) => ({ id: item.id, category: categorize(item.text) })) };
+      const result = { items: items.map((item) => ({ id: item.id, category: guessCategory(item.text) })) };
       await Promise.all(
         result.items.map((row) =>
           updateShopping(row.id, {
@@ -137,7 +199,7 @@ export function ShoppingList() {
           Lämna butiksläget
         </button>
         <p className="text-center text-xs text-muted-foreground">
-          Butiksläge: bocka av varor, inget kan ändras eller tas bort av misstag.
+          Butiksläge: bocka av varor – avbockade hamnar sist och skärmen hålls tänd.
         </p>
 
         {groups.map(([key, list]) => (
@@ -146,7 +208,7 @@ export function ShoppingList() {
               {CATEGORY_LABEL[key as keyof typeof CATEGORY_LABEL] ?? "Övrigt"}
             </h2>
             <ul className="space-y-2">
-              {list.map((item) => (
+              {[...list].sort((a, b) => Number(a.done) - Number(b.done)).map((item) => (
                 <li key={item.id}>
                   <button
                     type="button"
@@ -203,7 +265,7 @@ export function ShoppingList() {
         <Input
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Lägg till vara…"
+          placeholder="Lägg till vara, t.ex. mjölk, ägg, bröd"
           className="h-12 rounded-xl bg-card"
           aria-label="Ny vara"
         />
@@ -235,15 +297,29 @@ export function ShoppingList() {
 
       <div className="-mx-4 overflow-x-auto px-4 no-scrollbar">
         <div className="flex w-max gap-2 pb-1">
-          {QUICK_ITEMS.map((q) => (
-            <button
-              key={q}
-              type="button"
-              onClick={() => submit(q)}
-              className="rounded-full border border-border bg-card px-4 py-2 text-sm text-secondary-foreground shadow-soft active:bg-accent"
+          {suggestions.map((suggestion) => (
+            <span
+              key={suggestion.key}
+              className="flex items-center rounded-full border border-border bg-card text-sm text-secondary-foreground shadow-soft"
             >
-              {q}
-            </button>
+              <button
+                type="button"
+                onClick={() => submit(suggestion.text)}
+                className="rounded-full py-2 pl-4 pr-3 active:bg-accent"
+              >
+                {suggestion.text}
+              </button>
+              {suggestion.fromHistory ? (
+                <button
+                  type="button"
+                  onClick={() => forget.mutate(suggestion.key)}
+                  aria-label={`Sluta föreslå ${suggestion.text}`}
+                  className="-ml-1 mr-1 flex size-7 items-center justify-center rounded-full text-muted-foreground active:bg-accent"
+                >
+                  <X className="size-3" />
+                </button>
+              ) : null}
+            </span>
           ))}
         </div>
       </div>
@@ -393,15 +469,4 @@ export function ShoppingList() {
       ) : null}
     </div>
   );
-}
-
-function categorize(text: string): StoreCategory {
-  const value = text.toLowerCase();
-  if (/banan|tomat|lök|vitlök|frukt|grönsak|potatis|äpple|citron/.test(value)) return "frukt";
-  if (/bröd|bulle|kaka/.test(value)) return "brod";
-  if (/mjölk|ägg|smör|ost|yoghurt|grädde|kött|kyckling|lax|fisk/.test(value)) return "kyl";
-  if (/fryst|glass/.test(value)) return "frys";
-  if (/disk|toa|tvätt|schampo|tand|papper/.test(value)) return "hygien";
-  if (/pasta|ris|kaffe|havre|mjöl|konserv|krydda|olja/.test(value)) return "kolonial";
-  return "ovrigt";
 }

@@ -32,3 +32,15 @@ export function normalizeCategory(value: string | null | undefined): StoreCatego
     ? (clean as StoreCategory)
     : "ovrigt";
 }
+
+/** Gissar butikskategori utifrån varans namn. */
+export function guessCategory(text: string): StoreCategory {
+  const value = text.toLowerCase();
+  if (/banan|tomat|lök|vitlök|frukt|grönsak|potatis|äpple|citron|gurka|sallad|morot|paprika|avokado|lime|ingefära|persilja|basilika|svamp|broccoli|spenat|päron|druv|bär/.test(value)) return "frukt";
+  if (/bröd|bulle|kaka/.test(value)) return "brod";
+  if (/mjölk|ägg|smör|ost|yoghurt|grädde|kött|kyckling|lax|fisk|fil|kvarg|bacon|korv|skinka|färs|torsk|räk|halloumi|fraiche|crème/.test(value)) return "kyl";
+  if (/fryst|glass/.test(value)) return "frys";
+  if (/disk|toa|tvätt|schampo|tand|papper/.test(value)) return "hygien";
+  if (/pasta|ris|kaffe|havre|mjöl|konserv|krydda|olja|spagetti|nudlar|bönor|linser|krossade|buljong|socker|te\b|müsli|flingor|sylt|honung|nötter|chips/.test(value)) return "kolonial";
+  return "ovrigt";
+}

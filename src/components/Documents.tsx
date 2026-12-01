@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink, FileText, Loader2, Plus, Trash2 } from "lucide-react";
+import { ExternalLink, FileText, Loader2, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 
 import {
   CATEGORY_LABELS,
@@ -9,6 +10,7 @@ import {
   formatAmount,
   formatDocDate,
   getDocumentUrl,
+  retryParse,
   uploadDocument,
   type DocumentCategory,
   type DocumentRow,
@@ -35,6 +37,18 @@ export function Documents() {
     mutationFn: (file: File) => uploadDocument(file, person ?? "Hannes"),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["documents"] }),
   });
+
+  const retry = useMutation({
+    mutationFn: retryParse,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["documents"] }),
+    onSuccess: () => toast.success("Dokumentet är tolkat"),
+    onError: () => toast.error("Tolkningen misslyckades igen. Försök om en stund."),
+  });
+
+  // Tolkningar som stått som "pending" i över två minuter har troligen fastnat.
+  const canRetry = (doc: DocumentRow) =>
+    doc.ai_status === "failed" ||
+    (doc.ai_status === "pending" && Date.now() - Date.parse(doc.created_at) > 2 * 60_000);
 
   const remove = useMutation({
     mutationFn: (doc: DocumentRow) => deleteDocument(doc),
@@ -147,14 +161,29 @@ export function Documents() {
                 )}
                 {doc.ai_status === "failed" && (
                   <p className="mt-1 text-xs text-muted-foreground">
-                    Kunde inte tolkas automatiskt.
-                    {doc.ai_error ? ` (${doc.ai_error})` : ""}
+                    Kunde inte tolkas automatiskt
+                    {doc.ai_error?.includes("503") ? " – AI-tjänsten var överbelastad." : "."}
                   </p>
                 )}
               </button>
               <div className="flex shrink-0 flex-col items-end gap-2">
                 {formatAmount(doc.amount) && (
                   <span className="text-sm font-medium text-foreground">{formatAmount(doc.amount)}</span>
+                )}
+                {canRetry(doc) && (
+                  <button
+                    type="button"
+                    onClick={() => retry.mutate(doc)}
+                    disabled={retry.isPending && retry.variables?.id === doc.id}
+                    className="flex h-8 items-center gap-1 rounded-lg border border-border px-2 text-xs text-foreground disabled:opacity-60"
+                  >
+                    {retry.isPending && retry.variables?.id === doc.id ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <RotateCcw className="size-3.5" />
+                    )}
+                    Tolka igen
+                  </button>
                 )}
                 <button
                   type="button"
