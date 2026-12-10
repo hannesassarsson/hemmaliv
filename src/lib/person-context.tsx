@@ -16,6 +16,13 @@ type PersonContextValue = {
   recheck: () => Promise<void>;
 };
 
+// Senast inloggade person, så att appen går att öppna utan täckning. Databasen skyddas ändå av RLS.
+const LAST_PERSON = "hemma.person";
+const lastPerson = (): Person | null => {
+  const value = window.localStorage.getItem(LAST_PERSON);
+  return value === "Hannes" || value === "Elvira" ? value : null;
+};
+
 const PersonContext = createContext<PersonContextValue>({
   status: "loading",
   person: null,
@@ -41,22 +48,42 @@ export function PersonProvider({ children }: { children: ReactNode }) {
       setStatus("recovery");
       return;
     }
+    const offlinePerson = navigator.onLine ? null : lastPerson();
+    if (offlinePerson) {
+      setPerson(offlinePerson);
+      setStatus("ready");
+      return;
+    }
     if (!next) {
       setPerson(null);
       setStatus("signedOut");
       return;
     }
     const { data, error } = await supabase.rpc("hemma_person");
+    // Ett tappat nät är inte samma sak som att sakna behörighet.
+    const cached = lastPerson();
+    if (error && cached && /fetch|network|load failed/i.test(error.message)) {
+      setPerson(cached);
+      setStatus("ready");
+      return;
+    }
     if (error || (data !== "Hannes" && data !== "Elvira")) {
       setPerson(null);
       setStatus("notMember");
       return;
     }
+    window.localStorage.setItem(LAST_PERSON, data);
     setPerson(data);
     setStatus("ready");
   }, []);
 
   useEffect(() => {
+    // Utan nät försöker Supabase länge innan den ger upp, så visa sparad data direkt.
+    const offlinePerson = navigator.onLine ? null : lastPerson();
+    if (offlinePerson && !recovering.current) {
+      setPerson(offlinePerson);
+      setStatus("ready");
+    }
     void supabase.auth.getSession().then(({ data }) => resolveMember(data.session));
     const { data } = supabase.auth.onAuthStateChange((event, next) => {
       // Länken från "Glömt lösenordet?" loggar in tillfälligt; användaren ska välja nytt lösenord först.
@@ -79,6 +106,7 @@ export function PersonProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     recovering.current = false;
+    window.localStorage.removeItem(LAST_PERSON);
     await supabase.auth.signOut();
   }, []);
 

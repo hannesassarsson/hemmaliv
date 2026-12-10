@@ -56,3 +56,7 @@ På söndagar efter kl. 18 skickar samma endpoint en söndagssummering av komman
 `/api/notifications` kontrollerar förfallna deadlines var femte minut och skickar web push till registrerade enheter. För att aktivera den, lägg in `VITE_VAPID_PUBLIC_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `SUPABASE_SERVICE_ROLE_KEY` och `CRON_SECRET` i Vercel. Alla utom den första är serverhemligheter och får aldrig börja med `VITE_`.
 
 Vercels gratisplan kör bara cron en gång per dygn, så GitHub Actions-flödet `.github/workflows/notifications.yml` anropar endpointen var femte minut. Lägg in samma `CRON_SECRET` som repo-hemlighet under **Settings → Secrets and variables → Actions**. Om appen byter adress, sätt variabeln `APP_URL` där. Flödet kan köras manuellt under **Actions → Påminnelser → Run workflow** för att testa.
+
+## Tågluffen (/resa)
+
+Egen sida i samma projekt (`resa.html`, `src/resa/`) med samma inloggning och databas. Tabellerna heter `resa_*`, filerna ligger i den privata bucketen `resa`. Ruttlogiken i `src/resa/plan.ts` är fri från beroenden och testas i `tests/resa-plan.test.ts`.
