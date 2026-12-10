@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { BookOpen, Heart, ListChecks, Moon, Route, Sun, Wallet } from "lucide-react";
+import { AppSwitch } from "@/components/AppSwitch";
 import { LoginScreen, NewPasswordScreen, NotMemberScreen } from "@/components/LoginScreen";
 import { supabase } from "@/integrations/supabase";
 import { usePerson } from "@/lib/person-context";
@@ -47,8 +48,8 @@ export default function App() {
 
   return (
     <div className="mx-auto min-h-dvh w-full max-w-lg">
-      <header className="flex items-center justify-between px-4 pb-1 pt-[max(1rem,env(safe-area-inset-top))]">
-        <a href="/" className="flex min-h-11 items-center text-sm text-muted-foreground">Till Hemma</a>
+      <header className="sticky top-0 z-20 mb-4 flex items-center justify-between border-b border-border bg-background px-4 pb-3 pt-[max(.75rem,env(safe-area-inset-top))]">
+        <AppSwitch current="resa" />
         <button type="button" onClick={toggle} aria-label="Växla mörkt läge" className="grid size-11 place-items-center rounded-xl">{theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}</button>
       </header>
       {!online && <p role="status" className="mx-4 mb-3 rounded-xl bg-honey px-3 py-2 text-sm text-black">Offline. Ni ser det som sparades senast och kan inte ändra.</p>}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Dumbbell, FileText, Home, ListChecks, Moon, Settings, ShoppingBasket, Sun, UtensilsCrossed, X } from "lucide-react";
+import { AppSwitch } from "@/components/AppSwitch";
 import { Documents } from "@/components/Documents";
 import { LoginScreen, NewPasswordScreen, NotMemberScreen } from "@/components/LoginScreen";
 import { MealPlanner } from "@/components/MealPlanner";
@@ -79,7 +80,7 @@ export default function App() {
 
   return <div className="mx-auto flex min-h-screen w-full max-w-lg flex-col bg-background">
     <header className="sticky top-0 z-30 border-b border-border bg-background/90 px-4 py-3 backdrop-blur">
-      <div className="flex items-center justify-between gap-3"><div><h1 className="text-2xl leading-none text-foreground">Hemma</h1><p className="mt-1 text-xs text-muted-foreground">Inloggad som {person}</p></div>
+      <div className="flex items-center justify-between gap-3"><AppSwitch current="hemma" />
         <div className="flex shrink-0 items-center gap-1"><button type="button" onClick={toggle} aria-label="Växla mörkt läge" className="flex size-11 items-center justify-center rounded-xl border border-border">{theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}</button><button type="button" onClick={() => setSettingsOpen(!settingsOpen)} aria-label="Inställningar" aria-expanded={settingsOpen} className="flex size-11 items-center justify-center rounded-xl border border-border">{settingsOpen ? <X className="size-4" /> : <Settings className="size-4" />}</button></div>
       </div>
     </header>

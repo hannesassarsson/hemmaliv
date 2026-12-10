@@ -80,16 +80,6 @@ function greeting(person: string | null) {
 
 type Destination = "handla" | "attgora" | "mat";
 
-/** Genväg till reseplaneraren på /resa. */
-function TripCard() {
-  return (
-    <a href="/resa" className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-card p-4">
-      <span><span className="block font-medium">Tågluffen 2027</span><span className="block text-sm text-muted-foreground">Rutt, bokningar, packning och budget</span></span>
-      <ChevronRight className="size-5 shrink-0 text-muted-foreground" />
-    </a>
-  );
-}
-
 export function Overview({ onNavigate }: { onNavigate: (tab: Destination) => void }) {
   const { person } = usePerson();
   const mealPlan = useQuery({ queryKey: ["mealPlan"], queryFn: fetchMealPlan });
@@ -214,7 +204,6 @@ export function Overview({ onNavigate }: { onNavigate: (tab: Destination) => voi
         )}
       </div>
 
-      <TripCard />
       <NotificationsCard promptOnly />
 
       <button
