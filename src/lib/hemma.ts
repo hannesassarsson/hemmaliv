@@ -1,4 +1,7 @@
 import { supabase } from "@/integrations/supabase";
+import { cleanPurpose } from "@/lib/purpose";
+
+export { cleanPurpose, shoppingPurposes } from "@/lib/purpose";
 
 export type Person = "Hannes" | "Elvira";
 export const PERSONS: Person[] = ["Hannes", "Elvira"];
@@ -17,6 +20,8 @@ export type ShoppingItem = {
   completed_by: string | null;
   category: string | null;
   sort_order: number;
+  /** Vad varan handlas till, t.ex. "Nyårsefterrätt". */
+  purpose: string | null;
   created_at: string;
 };
 
@@ -119,13 +124,18 @@ export function splitShoppingInput(value: string) {
 
 /** Lägger in flera varor på en gång, t.ex. ingredienser från matsedeln. */
 export async function addShoppingMany(
-  items: { text: string; category: string; sort_order: number }[],
+  items: { text: string; category: string; sort_order: number; purpose?: string | null }[],
   addedBy: Person,
 ) {
   if (!items.length) return;
-  const { error } = await supabase
-    .from("shopping_items")
-    .insert(items.map((item) => ({ ...item, text: item.text.trim(), added_by: addedBy })));
+  const { error } = await supabase.from("shopping_items").insert(
+    items.map((item) => ({
+      ...item,
+      text: item.text.trim(),
+      purpose: cleanPurpose(item.purpose),
+      added_by: addedBy,
+    })),
+  );
   if (error) throw error;
 }
 

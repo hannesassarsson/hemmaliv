@@ -9,6 +9,7 @@ import {
   Repeat,
   ShoppingCart,
   Sparkles,
+  Tag,
   Trash2,
   X,
 } from "lucide-react";
@@ -22,6 +23,8 @@ import {
   forgetShoppingHistory,
   splitShoppingInput,
   clearDoneShopping,
+  cleanPurpose,
+  shoppingPurposes,
   deleteShopping,
   fetchShopping,
   formatDeadline,
@@ -46,6 +49,11 @@ export function ShoppingList() {
   const [reminderFor, setReminderFor] = useState<string | null>(null);
   const [storeMode, setStoreMode] = useState(false);
   const [sorting, setSorting] = useState(false);
+  // "Till vad?" – fylls i när man lägger till och ligger kvar tills man rensar det.
+  const [purpose, setPurpose] = useState("");
+  const [showPurpose, setShowPurpose] = useState(false);
+  const [purposeFilter, setPurposeFilter] = useState<string | null>(null);
+  const [purposeFor, setPurposeFor] = useState<string | null>(null);
 
   const { data: items = [] } = useQuery({ queryKey: ["shopping"], queryFn: fetchShopping });
 
@@ -58,18 +66,19 @@ export function ShoppingList() {
   });
 
   const add = useMutation({
-    mutationFn: (values: string[]) =>
+    mutationFn: ({ values, purpose: forWhat }: { values: string[]; purpose: string | null }) =>
       addShoppingMany(
         values.map((value) => {
           const category = guessCategory(value);
-          return { text: value, category, sort_order: categoryIndex(category) };
+          return { text: value, category, sort_order: categoryIndex(category), purpose: forWhat };
         }),
         person ?? "Hannes",
       ),
-    onSuccess: (_data, values) => {
+    onSuccess: (_data, { values, purpose: forWhat }) => {
       invalidate();
       if (values.length > 1) toast.success(`${values.length} varor tillagda`);
-      notifyOthers(person, `${person ?? "Någon"} lade till "${values.join(", ")}" i handlarlistan`);
+      const till = forWhat ? ` till ${forWhat}` : "";
+      notifyOthers(person, `${person ?? "Någon"} lade till "${values.join(", ")}"${till} i handlarlistan`);
     },
     onError: () => toast.error("Kunde inte lägga till varan"),
   });
@@ -140,7 +149,7 @@ export function ShoppingList() {
   const submit = (value: string) => {
     const values = splitShoppingInput(value);
     if (!values.length) return;
-    add.mutate(values);
+    add.mutate({ values, purpose: cleanPurpose(purpose) });
     setText("");
   };
 
@@ -203,8 +212,53 @@ export function ShoppingList() {
 
   const doneCount = items.filter((i) => i.done).length;
 
+  const purposes = shoppingPurposes(items);
+  const activeFilter =
+    purposeFilter && purposes.some((p) => p.purpose.toLowerCase() === purposeFilter.toLowerCase())
+      ? purposeFilter
+      : null;
+  const visible = activeFilter
+    ? items.filter((i) => cleanPurpose(i.purpose)?.toLowerCase() === activeFilter.toLowerCase())
+    : items;
+
+  const purposeChips =
+    purposes.length > 0 ? (
+      <div className="-mx-4 overflow-x-auto px-4 no-scrollbar">
+        <div className="flex w-max gap-2 pb-1" role="group" aria-label="Visa varor till">
+          <button
+            type="button"
+            onClick={() => setPurposeFilter(null)}
+            aria-pressed={!activeFilter}
+            className={`rounded-full px-4 py-2 text-sm ${
+              !activeFilter ? "bg-primary text-primary-foreground" : "border border-border bg-card text-secondary-foreground"
+            }`}
+          >
+            Allt
+          </button>
+          {purposes.map((p) => {
+            const on = activeFilter?.toLowerCase() === p.purpose.toLowerCase();
+            return (
+              <button
+                key={p.purpose.toLowerCase()}
+                type="button"
+                onClick={() => setPurposeFilter(on ? null : p.purpose)}
+                aria-pressed={on}
+                className={`flex items-center gap-1.5 rounded-full px-4 py-2 text-sm ${
+                  on ? "bg-primary text-primary-foreground" : "border border-border bg-card text-secondary-foreground"
+                }`}
+              >
+                <Tag className="size-3.5" />
+                {p.purpose}
+                <span className="opacity-70">{p.open}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    ) : null;
+
   const groups = Array.from(
-    items.reduce((map, item) => {
+    visible.reduce((map, item) => {
       const key = normalizeCategory(item.category);
       const list = map.get(key) ?? [];
       list.push(item);
@@ -227,6 +281,8 @@ export function ShoppingList() {
         <p className="text-center text-xs text-muted-foreground">
           Butiksläge: bocka av varor – avbockade hamnar sist och skärmen hålls tänd.
         </p>
+
+        {purposeChips}
 
         {groups.map(([key, list]) => (
           <section key={key}>
@@ -253,12 +309,17 @@ export function ShoppingList() {
                     >
                       {item.done ? <Check className="size-4" /> : null}
                     </span>
-                    <span
-                      className={`flex-1 text-lg ${
-                        item.done ? "text-muted-foreground line-through" : "text-foreground"
-                      }`}
-                    >
-                      {item.text}
+                    <span className="min-w-0 flex-1">
+                      <span
+                        className={`block text-lg ${
+                          item.done ? "text-muted-foreground line-through" : "text-foreground"
+                        }`}
+                      >
+                        {item.text}
+                      </span>
+                      {item.purpose ? (
+                        <span className="block text-xs text-muted-foreground">Till {item.purpose}</span>
+                      ) : null}
                     </span>
                     {item.qty > 1 ? (
                       <span className="rounded-lg bg-muted px-2 py-1 text-sm font-medium">
@@ -272,7 +333,7 @@ export function ShoppingList() {
           </section>
         ))}
 
-        {items.length === 0 ? (
+        {visible.length === 0 ? (
           <p className="py-8 text-center text-sm text-muted-foreground">Listan är tom.</p>
         ) : null}
       </div>
@@ -295,11 +356,55 @@ export function ShoppingList() {
           className="h-12 rounded-xl bg-card"
           aria-label="Ny vara"
         />
+        <Button
+          type="button"
+          size="icon"
+          variant={cleanPurpose(purpose) ? "default" : "outline"}
+          onClick={() => setShowPurpose((v) => !v)}
+          className="h-12 w-12 shrink-0 rounded-xl"
+          aria-label="Ange vad varorna handlas till"
+          aria-expanded={showPurpose}
+        >
+          <Tag className="size-5" />
+        </Button>
         <Button type="submit" size="icon" className="h-12 w-12 shrink-0 rounded-xl">
           <Plus className="size-5" />
           <span className="sr-only">Lägg till</span>
         </Button>
       </form>
+
+      {showPurpose || cleanPurpose(purpose) ? (
+        <div className="-mt-3 flex items-center gap-2">
+          <Input
+            value={purpose}
+            onChange={(e) => setPurpose(e.target.value)}
+            placeholder="Till vad? T.ex. Nyårsefterrätt (valfritt)"
+            className="h-11 rounded-xl bg-card"
+            aria-label="Vad varorna handlas till"
+            list="shopping-purposes"
+          />
+          {cleanPurpose(purpose) ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-11 w-11 shrink-0 rounded-xl"
+              onClick={() => {
+                setPurpose("");
+                setShowPurpose(false);
+              }}
+              aria-label="Rensa vad varorna handlas till"
+            >
+              <X className="size-4" />
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      <datalist id="shopping-purposes">
+        {purposes.map((p) => (
+          <option key={p.purpose.toLowerCase()} value={p.purpose} />
+        ))}
+      </datalist>
 
       <div className="flex gap-2">
         <button
@@ -350,6 +455,8 @@ export function ShoppingList() {
         </div>
       </div>
 
+      {purposeChips}
+
       {groups.map(([key, list]) => (
         <section key={key}>
           {groups.length > 1 ? (
@@ -378,6 +485,16 @@ export function ShoppingList() {
                       Tillagd av {item.added_by ?? "okänd"}
                       {item.completed_by ? ` · bockad av ${item.completed_by}` : ""}
                     </p>
+                    {item.purpose ? (
+                      <button
+                        type="button"
+                        onClick={() => setPurposeFilter(item.purpose)}
+                        className="mt-1 inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs text-secondary-foreground"
+                      >
+                        <Tag className="size-3" />
+                        Till {item.purpose}
+                      </button>
+                    ) : null}
                     {item.reminder ? (
                       <p className="mt-1 text-xs text-clay">
                         Påminnelse {formatDeadline(item.reminder)}
@@ -440,6 +557,18 @@ export function ShoppingList() {
                   </button>
                   <button
                     type="button"
+                    onClick={() => setPurposeFor(purposeFor === item.id ? null : item.id)}
+                    className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs ${
+                      item.purpose
+                        ? "bg-accent text-accent-foreground"
+                        : "border border-border text-muted-foreground"
+                    }`}
+                  >
+                    <Tag className="size-3.5" />
+                    Till
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => remove.mutate(item)}
                     aria-label={`Ta bort ${item.text}`}
                     className="ml-auto flex size-9 items-center justify-center rounded-full text-muted-foreground active:bg-accent"
@@ -473,11 +602,55 @@ export function ShoppingList() {
                     ) : null}
                   </div>
                 ) : null}
+
+                {purposeFor === item.id ? (
+                  <form
+                    className="mt-2 flex flex-wrap gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const value = new FormData(e.currentTarget).get("purpose");
+                      update.mutate({ id: item.id, patch: { purpose: cleanPurpose(String(value ?? "")) } });
+                      setPurposeFor(null);
+                    }}
+                  >
+                    <Input
+                      name="purpose"
+                      defaultValue={item.purpose ?? ""}
+                      placeholder="Till vad? T.ex. Nyårsefterrätt"
+                      className="h-11 flex-1 rounded-xl"
+                      aria-label={`Vad ${item.text} handlas till`}
+                      list="shopping-purposes"
+                      autoFocus
+                    />
+                    <Button type="submit" className="h-11 rounded-xl">
+                      Spara
+                    </Button>
+                    {item.purpose ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="h-11 rounded-xl"
+                        onClick={() => {
+                          update.mutate({ id: item.id, patch: { purpose: null } });
+                          setPurposeFor(null);
+                        }}
+                      >
+                        Ta bort
+                      </Button>
+                    ) : null}
+                  </form>
+                ) : null}
               </li>
             ))}
           </ul>
         </section>
       ))}
+
+      {activeFilter && visible.length === 0 ? (
+        <p className="py-8 text-center text-sm text-muted-foreground">
+          Inga varor till {activeFilter}.
+        </p>
+      ) : null}
 
       {items.length === 0 ? (
         <p className="py-8 text-center text-sm text-muted-foreground">
